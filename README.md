@@ -130,4 +130,4 @@ tools/test.sh /boot/vmlinuz-$(uname -r)
 
 ## License
 
-* Gnu General Public License Version 3.0.
+No license has been chosen yet.
