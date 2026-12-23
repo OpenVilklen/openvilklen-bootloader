@@ -129,4 +129,4 @@ tools/test.sh /boot/vmlinuz-$(uname -r)
 * The UEFI loader is not signed, so Secure Boot has to be disabled.
 
 ## License
-* Gnu Public License Version 3.0.
+* No License.
