@@ -74,32 +74,66 @@ static bool edit_line(char *buf, size_t cap, int x, int y, int width) {
     }
 }
 
+/* ---- Vilklen branding: enabled when the config title starts with "Vilklen" ---- */
+typedef struct { UINT32 ver, w, h, fmt, mask[4], per_line; } GopInfo;
+typedef struct { UINT32 max, mode; GopInfo *info; } GopMode;
+typedef struct Gop Gop;
+struct Gop {
+    void *query, *set;
+    EFI_STATUS (EFIAPI *blt)(Gop *, void *buf, UINTN op, UINTN sx, UINTN sy, UINTN dx, UINTN dy, UINTN w, UINTN h, UINTN delta);
+    GopMode *mode;
+};
+
+static bool branded(const Config *cfg) { return !memcmp(cfg->title, "Vilklen", 7); }
+
+/* One stroke of the V: a slanted bar, filled row by row (pixels are 0x00RRGGBB). */
+static void bar(Gop *g, UINT32 color, int x, int y, int w, int h, int slant) {
+    for (int r = 0; r < h; r++)
+        g->blt(g, &color, 0 /* fill */, 0, 0, x + slant * r / h, y + r, w, 1, 0);
+}
+
+static void draw_logo(void) {
+    EFI_GUID id = { 0x9042a9de, 0x23dc, 0x4a38, { 0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a } };
+    Gop *g = NULL;
+    if (EFI_ERROR(BS->LocateProtocol(&id, NULL, (void **)&g)) || !g) return;
+    int u = (int)g->mode->info->h / 100;          /* scale with the screen */
+    int cx = (int)g->mode->info->w / 2, y = 3 * u;
+    bar(g, 0x0035a854, cx - 9 * u, y, 5 * u, 15 * u, 7 * u);
+    bar(g, 0x008fe3a5, cx + 4 * u, y, 5 * u, 15 * u, -7 * u);
+}
+
 /* ---- menu ---- */
 static const char *proto_name(const Entry *e) { return e->proto == PROTO_LINUX ? "Linux" : e->proto == PROTO_ISO ? "ISO" : "EFI"; }
 
 static void draw(Config *cfg, int sel, int top, int vis, int x0, int bw, int remaining, bool counting) {
-    int y0 = 4;
-    at(0, 1, A_TITLE, "%-*s", cols - 1, "");
-    at(2, 1, A_TITLE, "%s", cfg->title);
-    at(cols - 18, 1, A_TITLE, "OpenVilklen 1.0");
+    bool brand = branded(cfg);
+    UINTN bx = brand ? ATTR(CLR_LGREEN, CLR_BLACK) : A_BOX;
+    int y0 = brand ? rows / 4 + 3 : 4;
+    if (brand) {
+        at((cols - (int)kstrlen(cfg->title)) / 2, rows / 4, ATTR(CLR_LGREEN, CLR_BLACK), "%s", cfg->title);
+    } else {
+        at(0, 1, A_TITLE, "%-*s", cols - 1, "");
+        at(2, 1, A_TITLE, "%s", cfg->title);
+        at(cols - 18, 1, A_TITLE, "OpenVilklen 1.0");
+    }
 
-    at(x0, y0 - 1, A_BOX, "┌"); for (int i = 1; i < bw - 1; i++) at(x0 + i, y0 - 1, A_BOX, "─");
-    at(x0 + bw - 1, y0 - 1, A_BOX, "┐");
+    at(x0, y0 - 1, bx, "┌"); for (int i = 1; i < bw - 1; i++) at(x0 + i, y0 - 1, bx, "─");
+    at(x0 + bw - 1, y0 - 1, bx, "┐");
     for (int r = 0; r < vis; r++) {
         int i = top + r;
-        at(x0, y0 + r, A_BOX, "│");
-        at(x0 + bw - 1, y0 + r, A_BOX, "│");
+        at(x0, y0 + r, bx, "│");
+        at(x0 + bw - 1, y0 + r, bx, "│");
         if (i < cfg->n) {
             const Entry *e = &cfg->entries[i];
-            UINTN a = (i == sel) ? A_SEL : A_NORMAL;
+            UINTN a = (i == sel) ? (brand ? ATTR(CLR_WHITE, CLR_GREEN) : A_SEL) : A_NORMAL;
             at(x0 + 1, y0 + r, a, " %-*.*s", bw - 12, bw - 12, e->name);
-            at(x0 + bw - 11, y0 + r, i == sel ? A_SEL : A_DIM, "%8s  ", proto_name(e));
+            at(x0 + bw - 11, y0 + r, i == sel ? a : A_DIM, "%8s  ", proto_name(e));
         } else at(x0 + 1, y0 + r, A_NORMAL, "%-*s", bw - 2, "");
     }
-    at(x0, y0 + vis, A_BOX, "└"); for (int i = 1; i < bw - 1; i++) at(x0 + i, y0 + vis, A_BOX, "─");
-    at(x0 + bw - 1, y0 + vis, A_BOX, "┘");
-    if (top > 0)              at(x0 + bw - 3, y0 - 1, A_BOX, "▲");
-    if (top + vis < cfg->n)   at(x0 + bw - 3, y0 + vis, A_BOX, "▼");
+    at(x0, y0 + vis, bx, "└"); for (int i = 1; i < bw - 1; i++) at(x0 + i, y0 + vis, bx, "─");
+    at(x0 + bw - 1, y0 + vis, bx, "┘");
+    if (top > 0)              at(x0 + bw - 3, y0 - 1, bx, "▲");
+    if (top + vis < cfg->n)   at(x0 + bw - 3, y0 + vis, bx, "▼");
 
     /* details of the selected entry */
     int iy = y0 + vis + 2, iw = bw;
@@ -133,7 +167,8 @@ UiResult ui_menu(Config *cfg, bool *stop_timeout) {
 
     if (cfg->timeout == 0 && !*stop_timeout) { res.act = ACT_BOOT; res.index = sel; return res; }
 
-    int vis = cfg->n < rows - 13 ? cfg->n : rows - 13; if (vis < 3) vis = cfg->n < 3 ? cfg->n : 3;
+    int top_rows = branded(cfg) ? rows / 4 + 12 : 13;
+    int vis = cfg->n < rows - top_rows ? cfg->n : rows - top_rows; if (vis < 3) vis = cfg->n < 3 ? cfg->n : 3;
     int bw = cols - 8; if (bw > 76) bw = 76; if (bw < 40) bw = cols - 2;
     int x0 = (cols - bw) / 2, top = 0;
 
@@ -144,6 +179,7 @@ UiResult ui_menu(Config *cfg, bool *stop_timeout) {
     }
 
     ui_clear(A_NORMAL);
+    if (branded(cfg)) draw_logo();
     for (;;) {
         if (sel < top) top = sel;
         if (sel >= top + vis) top = sel - vis + 1;
